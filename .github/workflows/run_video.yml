@@ -44,6 +44,7 @@ jobs:
     env:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
       KAGGLE_KERNEL_SLUG: wangp-auto-job
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -55,14 +56,35 @@ jobs:
       JOB_ID: ${{ github.run_id }}-${{ github.run_attempt }}
 
     steps:
-      - name: Check required secrets
+      - name: Check required secrets & configure Kaggle auth
         run: |
-          for v in KAGGLE_USERNAME KAGGLE_KEY TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID; do
-            if [ -z "${!v}" ]; then
-              echo "::error::Missing repository secret: $v"
-              exit 1
-            fi
-          done
+          if [ -z "$KAGGLE_USERNAME" ]; then
+            echo "::error::Missing repository secret: KAGGLE_USERNAME"
+            exit 1
+          fi
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "::error::Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID"
+            exit 1
+          fi
+          # Support both modern KGAT_ token (in KAGGLE_API_TOKEN or KAGGLE_KEY) and legacy kaggle.json key
+          mkdir -p ~/.kaggle
+          if [ -n "$KAGGLE_API_TOKEN" ]; then
+            printf "%s" "$KAGGLE_API_TOKEN" > ~/.kaggle/access_token
+            chmod 600 ~/.kaggle/access_token
+            echo "KAGGLE_API_TOKEN=$KAGGLE_API_TOKEN" >> "$GITHUB_ENV"
+            echo "Configured Kaggle auth using KAGGLE_API_TOKEN."
+          elif [[ "$KAGGLE_KEY" == KGAT_* ]]; then
+            printf "%s" "$KAGGLE_KEY" > ~/.kaggle/access_token
+            chmod 600 ~/.kaggle/access_token
+            echo "KAGGLE_API_TOKEN=$KAGGLE_KEY" >> "$GITHUB_ENV"
+            echo "KAGGLE_KEY=" >> "$GITHUB_ENV"
+            echo "Detected KGAT_ token in KAGGLE_KEY; configured Kaggle access_token."
+          elif [ -n "$KAGGLE_KEY" ]; then
+            echo "Configured Kaggle auth using legacy KAGGLE_USERNAME + KAGGLE_KEY."
+          else
+            echo "::error::Missing Kaggle credential: add KAGGLE_API_TOKEN (KGAT_...) or KAGGLE_KEY"
+            exit 1
+          fi
 
       - name: Checkout repo
         uses: actions/checkout@v4
