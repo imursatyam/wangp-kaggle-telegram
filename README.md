@@ -71,3 +71,32 @@ Make **1 free 15–30 sec sample Reel** for a local shop/salon/cafe/online selle
 ## 6. Two-Minute Reminder on Editing
 - Use **YouTube Create** (free, no watermark, works in India, one-tap auto-captions) or **VN Video Editor**.
 - Always send final videos to **Telegram Saved Messages → Attach → File** to keep full original quality and free up phone storage.
+
+---
+
+## 7. Orchestration Pool (Zero Browser UI — Control Everything from Telegram)
+To avoid phone browser reloads and save your weekly GPU quota, use **`WanGP_Telegram_Orchestrator.ipynb`** (powered by **WanGP** via `shared/api.py`):
+
+| Pool Layer | Tool / Backend | Best For | Cost |
+|---|---|---|---|
+| **Layer 1 — Instant Hooks** | Google Flow, Dreamina, PixVerse *(daily free credits)* | Quick 5s tests & hook clips (~1 min) | ₹0 (0 Kaggle quota) |
+| **Layer 2 — Main Engine** | `WanGP_Telegram_Orchestrator.ipynb` on Kaggle **GPU T4 × 2** (~30 hrs/week) | Batch queue controlled 100% from Telegram + `/upscale` (fast 1080×1920) + `/merge` + `/stop` | ₹0 |
+| **Layer 3 — Experimental** | [kayas881/wan22-kaggle-tpu](https://github.com/kayas881/wan22-kaggle-tpu) on Kaggle **TPU v5e-8** (~20 hrs/week separate pool) | High-res Wan 2.2 14B *(experimental — not yet real-TPU verified)* | ₹0 |
+| **Layer 4 — Backup & Storage** | Google Colab free T4 + private Telegram channel (`Send as File`) | Extra emergency GPU + unlimited lossless clip storage | ₹0 |
+
+### Telegram Orchestrator Commands (locked to your `TELEGRAM_CHAT_ID`)
+1. Import **`WanGP_Telegram_Orchestrator.ipynb`** in Kaggle (`GPU T4 x2`, `Internet: On`, both Secrets toggled ON).
+2. Tap **`Save Version → Save & Run All (Commit)`** and close Chrome!
+3. Send commands straight to your Telegram bot:
+   - **Any plain text (or voice-typed prompt)** → queues a video immediately
+   - **`/fast`** → Wan 2.2 FastWan 5B *(3 steps, default, fastest!)*
+   - **`/hy`** → HunyuanVideo 1.5 LightX2V *(480p distilled)*
+   - **`/ltx`** → LTX-2.0 Distilled GGUF Q4 *(with audio, 4s default)*
+   - **`/ltx23`** → LTX-2.3 Distilled GGUF Q4 *(with audio, 4s default)*
+   - **`/res 480x832`** / **`/res 704x1280`** / **`/res 720x1280`**
+   - **`/sec 4`** *(2–8 sec)* · **`/upscale`** *(toggle fast FFmpeg crisp 1080×1920 upscale)*
+   - **`/merge`** *(stitches session clips into one silent 1080×1920 Reel ready for trending Instagram audio)*
+   - **`/queue`** · **`/status`** · **`/cancel`** · **`/stop`** *(shuts down Kaggle session cleanly)*
+
+*Attribution: Built around [WanGP](https://github.com/deepbeepmeep/WanGP) (`shared/api.py`).*
+
