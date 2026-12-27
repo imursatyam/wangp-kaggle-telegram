@@ -2,3 +2,7 @@
 __pycache__/
 *.pyc
 .env
+
+kaggle_job/
+kaggle_out/
+kaggle.json

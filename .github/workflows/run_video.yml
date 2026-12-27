@@ -1,0 +1,219 @@
+name: Run Kaggle Video Job
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: "Video prompt"
+        required: true
+        type: string
+      preset:
+        description: "Model preset"
+        required: false
+        default: "fast"
+        type: choice
+        options:
+          - fast
+          - hy
+          - ltx
+          - ltx23
+      resolution:
+        description: "Base resolution (e.g. 704x1280 or 480x832)"
+        required: false
+        default: "704x1280"
+        type: string
+      seconds:
+        description: "Duration in seconds (2-12)"
+        required: false
+        default: "6"
+        type: string
+      upscale_1080:
+        description: "Fast FFmpeg upscale to 1080x1920"
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: wangp-kaggle-gpu
+  cancel-in-progress: false
+
+jobs:
+  render-and-send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 105
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KAGGLE_KERNEL_SLUG: wangp-auto-job
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      JOB_PROMPT: ${{ inputs.prompt }}
+      JOB_PRESET: ${{ inputs.preset }}
+      JOB_RESOLUTION: ${{ inputs.resolution }}
+      JOB_SECONDS: ${{ inputs.seconds }}
+      JOB_UPSCALE_1080: ${{ inputs.upscale_1080 }}
+      JOB_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+
+    steps:
+      - name: Check required secrets
+        run: |
+          for v in KAGGLE_USERNAME KAGGLE_KEY TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID; do
+            if [ -z "${!v}" ]; then
+              echo "::error::Missing repository secret: $v"
+              exit 1
+            fi
+          done
+
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Kaggle CLI
+        run: pip install -q kaggle six requests
+
+      - name: Generate private Kaggle job
+        run: python scripts/generate_kaggle_job.py
+
+      - name: Notify Telegram (starting)
+        run: |
+          python - <<'PY'
+          import os, requests
+          api = f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}"
+          msg = (
+              f"Starting Kaggle T4 x2 job...\n"
+              f"Preset: /{os.environ['JOB_PRESET']} | {os.environ['JOB_RESOLUTION']} | {os.environ['JOB_SECONDS']}s\n"
+              f"Upscale 1080p: {os.environ['JOB_UPSCALE_1080']}\n"
+              f"Prompt: {os.environ['JOB_PROMPT'][:220]}"
+          )
+          requests.post(f"{api}/sendMessage", data={"chat_id": os.environ["TELEGRAM_CHAT_ID"], "text": msg}, timeout=20)
+          PY
+
+      - name: Push private GPU kernel to Kaggle
+        run: |
+          # Hard timeout 5400s (90 min) so a stuck job never drains weekly quota
+          kaggle kernels push -p kaggle_job -t 5400
+
+      - name: Wait for Kaggle completion and send video to Telegram
+        run: |
+          python - <<'PY'
+          import json, os, shutil, subprocess, time
+          from pathlib import Path
+          import requests
+
+          kernel_ref = f"{os.environ['KAGGLE_USERNAME']}/{os.environ['KAGGLE_KERNEL_SLUG']}"
+          job_id = os.environ["JOB_ID"]
+          api = f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}"
+          chat_id = os.environ["TELEGRAM_CHAT_ID"]
+          max_wait_sec = 95 * 60
+          poll_sec = 30
+          start = time.time()
+
+          def tg_msg(text):
+              try:
+                  requests.post(f"{api}/sendMessage", data={"chat_id": chat_id, "text": text[:3900]}, timeout=20)
+              except Exception as exc:
+                  print(f"TG msg error: {exc}", flush=True)
+
+          # Pause so Kaggle flips from any prior run to QUEUED/RUNNING
+          time.sleep(30)
+          last_status = ""
+          status_text = ""
+          saw_active = False
+          out_dir = Path("kaggle_out")
+
+          while time.time() - start < max_wait_sec:
+              res = subprocess.run(
+                  ["kaggle", "kernels", "status", kernel_ref],
+                  capture_output=True, text=True,
+              )
+              status_text = (res.stdout + " " + res.stderr).strip()
+              low = status_text.lower()
+              print(f"[{int(time.time()-start)}s] {status_text}", flush=True)
+
+              if "queued" in low or "running" in low:
+                  saw_active = True
+                  if status_text != last_status:
+                      tg_msg(f"Kaggle status: {status_text[:300]}")
+                      last_status = status_text
+              elif "error" in low or "cancel" in low or "failed" in low:
+                  if saw_active or (time.time() - start > 120):
+                      tg_msg(f"Kaggle job ended with error:\n{status_text[:600]}")
+                      raise SystemExit(1)
+              elif "complete" in low:
+                  # Verify this COMPLETE belongs to our JOB_ID (not a stale previous run)
+                  if out_dir.exists():
+                      shutil.rmtree(out_dir)
+                  out_dir.mkdir(exist_ok=True)
+                  subprocess.run(["kaggle", "kernels", "output", kernel_ref, "-p", str(out_dir)], check=False)
+                  sf = out_dir / "job_summary.json"
+                  if sf.exists():
+                      try:
+                          meta = json.loads(sf.read_text())
+                          if meta.get("job_id") == job_id:
+                              break
+                      except Exception:
+                          pass
+                  if saw_active:
+                      break
+                  print("Still seeing previous run's COMPLETE state; waiting for new run...", flush=True)
+
+              time.sleep(poll_sec)
+          else:
+              tg_msg("Timed out waiting for Kaggle job (95 min). Check Active Events on Kaggle.")
+              raise SystemExit(1)
+
+          mp4s = sorted(out_dir.rglob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+          if not mp4s:
+              tg_msg("Kaggle finished but no .mp4 was found in outputs. Check Kaggle kernel logs.")
+              raise SystemExit(1)
+
+          video = mp4s[0]
+          size_mb = video.stat().st_size / (1024 * 1024)
+          summary = ""
+          summary_file = out_dir / "job_summary.json"
+          if summary_file.exists():
+              try:
+                  s = json.loads(summary_file.read_text())
+                  summary = f"[{s.get('preset')}] {s.get('elapsed_seconds', '?')}s render | {s.get('size_mb', size_mb)} MB | "
+              except Exception:
+                  pass
+
+          if size_mb > 49.0:
+              tg_msg(
+                  f"Video ready ({size_mb:.1f} MB) — over Telegram Bot API 50 MB limit.\n"
+                  f"Download from Kaggle Output: https://www.kaggle.com/code/{kernel_ref}"
+              )
+              raise SystemExit(0)
+
+          caption = f"{summary}{os.environ['JOB_PROMPT'][:180]}\nKaggle GPU stopped automatically."
+          with video.open("rb") as f:
+              r = requests.post(
+                  f"{api}/sendDocument",
+                  data={"chat_id": chat_id, "caption": caption[:900]},
+                  files={"document": (video.name, f)},
+                  timeout=300,
+              )
+          if not r.ok:
+              tg_msg(f"Video rendered ({size_mb:.1f} MB) but Telegram upload failed (HTTP {r.status_code}).")
+              raise SystemExit(1)
+          print(f"Sent {video.name} ({size_mb:.1f} MB) to Telegram!", flush=True)
+          PY
+
+      - name: Notify Telegram on cancel
+        if: cancelled()
+        run: |
+          python - <<'PY'
+          import os, requests
+          api = f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}"
+          msg = (
+              "GitHub watcher cancelled.\n"
+              "Note: Kaggle's public CLI cannot force-kill a mid-run batch kernel by slug — "
+              "it will still auto-stop right after the current clip finishes (or hit its 90m cap). "
+              "To kill it immediately, open Kaggle -> Active Events -> Stop."
+          )
+          requests.post(f"{api}/sendMessage", data={"chat_id": os.environ["TELEGRAM_CHAT_ID"], "text": msg}, timeout=20)
+          PY
