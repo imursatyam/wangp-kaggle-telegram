@@ -94,7 +94,7 @@ To avoid phone browser reloads and save your weekly GPU quota, use **`WanGP_Tele
    - **`/ltx`** → LTX-2.0 Distilled GGUF Q4 *(with audio, 4s default)*
    - **`/ltx23`** → LTX-2.3 Distilled GGUF Q4 *(with audio, 4s default)*
    - **`/res 480x832`** / **`/res 704x1280`** / **`/res 720x1280`**
-   - **`/sec 4`** *(2–8 sec)* · **`/upscale`** *(toggle fast FFmpeg crisp 1080×1920 upscale)*
+   - **`/sec 4`** *(2–12 sec)* · **`/upscale`** *(toggle fast FFmpeg crisp 1080×1920 upscale)*
    - **`/merge`** *(stitches session clips into one silent 1080×1920 Reel ready for trending Instagram audio)*
    - **`/queue`** · **`/status`** · **`/cancel`** · **`/stop`** *(shuts down Kaggle session cleanly)*
 
